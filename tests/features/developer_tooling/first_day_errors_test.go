@@ -7,6 +7,7 @@ import (
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect/postgres"
+	"github.com/skudra-go/ant/dialect/sqlserver"
 	"github.com/skudra-go/ant/internal/testdb"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
@@ -70,6 +71,23 @@ type Badge struct {
 type BadgeDB struct {
 	ant.Context
 	Badges ant.Table[Badge]
+}
+
+// A Plan has a Code a unique constraint holds, so an upsert can conflict on it.
+type Plan struct {
+	ID   int64
+	Code string
+}
+
+var Plans = ant.Fields[Plan]()
+
+func (Plan) Configure(b *ant.ModelBuilder[Plan]) {
+	b.Index(&Plans.Code).Unique()
+}
+
+type PlanDB struct {
+	ant.Context
+	Plans ant.Table[Plan]
 }
 
 func opened[DB any](t *testing.T) error {
@@ -218,5 +236,34 @@ func TestFirstDayMistakesSayWhatToDo(t *testing.T) {
 			require.ErrorIs(t, err, ant.ErrNoAssignment)
 			require.ErrorContains(t, err, "ant.Set")
 		})
+	})
+
+	// A bulk write with no condition, and an upsert where the database has no
+	// ON CONFLICT, say what to do as well (#572).
+	t.Run("a bulk write with no condition", func(t *testing.T) {
+		db, err := ant.Wrap[PlanDB](postgres.Dialect, nil)
+		require.NoError(t, err)
+
+		_, err = db.Plans.Query().Update(t.Context(), ant.Set(&Plans.Code, "expired"))
+		require.ErrorIs(t, err, ant.ErrNoCondition)
+		require.ErrorContains(t, err, "add a Where")
+		require.ErrorContains(t, err, "AllRows")
+	})
+
+	t.Run("an upsert where the database has no ON CONFLICT", func(t *testing.T) {
+		db, err := ant.Wrap[PlanDB](sqlserver.Dialect, nil)
+		require.NoError(t, err)
+
+		_, err = db.Plans.Upsert(t.Context(), &Plan{Code: "a"}, ant.OnConflict(&Plans.Code))
+		require.ErrorIs(t, err, ant.ErrUnsupported)
+		require.ErrorContains(t, err, "ant.Merge")
+
+		_, err = db.Plans.InsertMany(
+			t.Context(),
+			[]*Plan{{Code: "a"}},
+			ant.WithConflict(ant.OnConflict(&Plans.Code).DoNothing()),
+		)
+		require.ErrorIs(t, err, ant.ErrUnsupported)
+		require.ErrorContains(t, err, "ant.Merge")
 	})
 }

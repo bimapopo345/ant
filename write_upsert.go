@@ -435,6 +435,10 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 	t = t.in(ctx)
 	now := t.state.settings.timestamp()
 
+	if !dialect.Supports(t.state.dialect, dialect.OnConflict) {
+		return false, conflictUnsupported(t.state.dialect)
+	}
+
 	if _, err := conflict.clause(model, now, nil, nil); err != nil {
 		return false, err
 	}
@@ -630,6 +634,22 @@ func (t *Table[T]) upsertReturns() bool {
 	return t.state.dialect.SupportsReturning() && !dialect.SyntaxOf(t.state.dialect).DuplicateKey
 }
 
+// conflictUnsupported names the upsert a database without ON CONFLICT cannot
+// run, and what to use instead: MERGE writes the same rows where it exists, as
+// SQL Server does.
+func conflictUnsupported(d dialect.Dialect) error {
+	if dialect.Supports(d, dialect.Merge) {
+		return fmt.Errorf(
+			"%w: %s on %s: use ant.Merge to insert or update the rows",
+			ErrUnsupported,
+			dialect.OnConflict,
+			d.Name(),
+		)
+	}
+
+	return fmt.Errorf("%w: %s on %s", ErrUnsupported, dialect.OnConflict, d.Name())
+}
+
 // upsertRows runs an upsert and returns the stored row, or ErrNotFound if it did
 // nothing. ON DUPLICATE KEY returns the old row even when it changed nothing, so
 // there, as with no RETURNING at all, the row count decides, and the row is read
@@ -787,6 +807,10 @@ func (t *Table[T]) InsertMany(
 	}
 
 	if o.conflict != nil {
+		if !dialect.Supports(t.state.dialect, dialect.OnConflict) {
+			return 0, conflictUnsupported(t.state.dialect)
+		}
+
 		if _, err := o.conflict.clause(model, time.Time{}, nil, nil); err != nil {
 			return 0, err
 		}
@@ -1456,6 +1480,10 @@ func (t *Table[T]) InsertFrom(
 	now := t.state.settings.timestamp()
 
 	if o.conflict != nil {
+		if !dialect.Supports(t.state.dialect, dialect.OnConflict) {
+			return 0, conflictUnsupported(t.state.dialect)
+		}
+
 		clause, err := o.conflict.clause(model, now, nil, stmt.Columns)
 		if err != nil {
 			return 0, err
