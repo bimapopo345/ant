@@ -435,16 +435,18 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 	t = t.in(ctx)
 	now := t.state.settings.timestamp()
 
-	if !dialect.Supports(t.state.dialect, dialect.OnConflict) {
-		return false, conflictUnsupported(t.state.dialect)
-	}
-
+	// The conflict's own errors come first: a bad key or update is a mistake in
+	// the call, and the database's lack of ON CONFLICT is a capability limit.
 	if _, err := conflict.clause(model, now, nil, nil); err != nil {
 		return false, err
 	}
 
 	if err := validateSet(ctx, model, conflict.set); err != nil {
 		return false, err
+	}
+
+	if !dialect.Supports(t.state.dialect, dialect.OnConflict) {
+		return false, conflictUnsupported(t.state.dialect)
 	}
 
 	ctx, release, err := t.state.claim(ctx, t.state.touchesTracker())
@@ -807,16 +809,16 @@ func (t *Table[T]) InsertMany(
 	}
 
 	if o.conflict != nil {
-		if !dialect.Supports(t.state.dialect, dialect.OnConflict) {
-			return 0, conflictUnsupported(t.state.dialect)
-		}
-
 		if _, err := o.conflict.clause(model, time.Time{}, nil, nil); err != nil {
 			return 0, err
 		}
 
 		if err := validateSet(ctx, model, o.conflict.set); err != nil {
 			return 0, err
+		}
+
+		if !dialect.Supports(t.state.dialect, dialect.OnConflict) {
+			return 0, conflictUnsupported(t.state.dialect)
 		}
 	}
 
@@ -1480,10 +1482,6 @@ func (t *Table[T]) InsertFrom(
 	now := t.state.settings.timestamp()
 
 	if o.conflict != nil {
-		if !dialect.Supports(t.state.dialect, dialect.OnConflict) {
-			return 0, conflictUnsupported(t.state.dialect)
-		}
-
 		clause, err := o.conflict.clause(model, now, nil, stmt.Columns)
 		if err != nil {
 			return 0, err
@@ -1491,6 +1489,10 @@ func (t *Table[T]) InsertFrom(
 
 		if err := validateSet(ctx, model, o.conflict.set); err != nil {
 			return 0, err
+		}
+
+		if !dialect.Supports(t.state.dialect, dialect.OnConflict) {
+			return 0, conflictUnsupported(t.state.dialect)
 		}
 
 		t.guardSet(model, clause)
